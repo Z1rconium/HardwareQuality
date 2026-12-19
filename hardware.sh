@@ -145,6 +145,14 @@ swarn[10]="ERROR: Output file already exist!"
 swarn[11]="ERROR: Output file is not writable!"
 swarn[12]="ERROR: Test directory is not exist!"
 swarn[13]="ERROR: Test directory is not readable or writable!"
+swarn[20]="WARNING: NodeImage API key is empty or contains spaces!"
+swarn[21]="ERROR: Failed to create temporary file for PNG upload!"
+swarn[22]="ERROR: Failed to create temporary PNG file (mktemp --suffix not supported on macOS/BSD)!"
+swarn[23]="ERROR: Failed to render PNG image (check Python3/PIL and Chinese fonts)!"
+swarn[24]="ERROR: Rendered PNG file is empty!"
+swarn[25]="ERROR: NodeImage upload request failed (network error or timeout)!"
+swarn[26]="ERROR: NodeImage upload responded but no image URL found (invalid API key?)!"
+swarn[27]="WARNING: NodeImage upload skipped (privacy mode -p or JSON mode -j is active)!"
 sinfo[virt]="Detecting Virtualization Information "
 sinfo[os]="Detecting OS Information "
 sinfo[mb]="Detecting Matherboard Information "
@@ -336,6 +344,14 @@ swarn[10]="错误：输出文件已存在！"
 swarn[11]="错误：输出文件不可写！"
 swarn[12]="错误：测试目录不存在！"
 swarn[13]="错误：测试目录不可读写！"
+swarn[20]="警告：NodeImage API 密钥为空或包含空格！"
+swarn[21]="错误：创建 PNG 上传临时文件失败！"
+swarn[22]="错误：创建 PNG 临时文件失败（macOS/BSD 不支持 mktemp --suffix）!"
+swarn[23]="错误：PNG 图片渲染失败（请检查 Python3/PIL 和中文字体）!"
+swarn[24]="错误：渲染出的 PNG 文件为空！"
+swarn[25]="错误：NodeImage 上传请求失败（网络错误或超时）!"
+swarn[26]="错误：NodeImage 上传有响应但未找到图片 URL（API 密钥无效？)！"
+swarn[27]="警告：NodeImage 上传已跳过（隐私模式 -p 或 JSON 模式 -j 生效）!"
 sinfo[virt]="正在获取虚拟化信息"
 sinfo[os]="正在获取操作系统信息"
 sinfo[mb]="正在获取主板信息"
@@ -5467,21 +5483,45 @@ PYEOF
 }
 upload_report_image(){
 local report_content="$1"
-[[ -z "${NODEIMAGE_API_KEY}" || $NODEIMAGE_API_KEY == *[[:space:]]* ]]&&return 1
+if [[ -z "${NODEIMAGE_API_KEY}" || $NODEIMAGE_API_KEY == *[[:space:]]* ]];then
+    echo -ne "\r$Font_B$Font_Red${swarn[20]}$Font_Suffix\n" 1>&2
+    return 1
+fi
 local tmp_txt tmp_png img_url="" response
-tmp_txt=$(mktemp) 2>/dev/null||return 1
-tmp_png=$(mktemp --suffix=.png) 2>/dev/null||{ rm -f "$tmp_txt"; return 1; }
+tmp_txt=$(mktemp) 2>/dev/null||{
+    echo -ne "\r$Font_B$Font_Red${swarn[21]}$Font_Suffix\n" 1>&2
+    return 1
+}
+tmp_png=$(mktemp --suffix=.png) 2>/dev/null||{
+    rm -f "$tmp_txt"
+    echo -ne "\r$Font_B$Font_Red${swarn[22]}$Font_Suffix\n" 1>&2
+    return 1
+}
 print_report "$report_content" >"$tmp_txt"
-if ! render_report_png "$tmp_txt" "$tmp_png" || [[ ! -s $tmp_png ]];then
-rm -f "$tmp_txt" "$tmp_png"; return 1
+if ! render_report_png "$tmp_txt" "$tmp_png";then
+    rm -f "$tmp_txt" "$tmp_png"
+    echo -ne "\r$Font_B$Font_Red${swarn[23]}$Font_Suffix\n" 1>&2
+    return 1
+fi
+if [[ ! -s $tmp_png ]];then
+    rm -f "$tmp_txt" "$tmp_png"
+    echo -ne "\r$Font_B$Font_Red${swarn[24]}$Font_Suffix\n" 1>&2
+    return 1
 fi
 response=$(curl -s --max-time 30 -X POST "https://api.nodeimage.com/api/upload" \
 -H @- -F "image=@${tmp_png}" <<<"X-API-Key: ${NODEIMAGE_API_KEY}" 2>/dev/null)
 rm -f "$tmp_txt" "$tmp_png"
-[[ -z "$response" ]]&&return 1
+if [[ -z "$response" ]];then
+    echo -ne "\r$Font_B$Font_Red${swarn[25]}$Font_Suffix\n" 1>&2
+    return 1
+fi
 img_url=$(echo "$response"|jq -r '.data.url // .url // .data.link // .link // empty' 2>/dev/null)
 [[ -z "$img_url" ]]&&img_url=$(echo "$response"|jq -r '.. | strings | select(startswith("http"))' 2>/dev/null|head -1)
-[[ -n "$img_url" ]]&&echo "$img_url"
+if [[ -z "$img_url" ]];then
+    echo -ne "\r$Font_B$Font_Red${swarn[26]}$Font_Suffix\n" 1>&2
+    return 1
+fi
+echo "$img_url"
 }
 check_Hardware(){
 IP=$1
@@ -5530,6 +5570,9 @@ local report_link=""
 local img_link=""
 [[ mode_json -eq 1 || mode_output -eq 1 || mode_privacy -eq 0 ]]&&save_json
 [[ mode_privacy -eq 0 ]]&&report_link=$(curl -$2 -s -X POST http://upload.check.place -d "type=hardware" --data-urlencode "json=$hwjson" --data-urlencode "content=$hw_report")
+if [[ -n "${NODEIMAGE_API_KEY}" ]]&&[[ mode_json -eq 1 || mode_privacy -eq 1 ]];then
+    echo -ne "\r$Font_B$Font_Yellow${swarn[27]}$Font_Suffix\n" 1>&2
+fi
 [[ mode_json -eq 0 && mode_privacy -eq 0 && -n "${NODEIMAGE_API_KEY}" ]]&&img_link=$(upload_report_image "$hw_report")
 [[ mode_json -eq 0 ]]&&print_report "$hw_report"
 [[ mode_json -eq 0 && mode_privacy -eq 0 && $report_link == *"https://Report.Check.Place/"* ]]&&echo -ne "\r${stail[link]}$report_link$Font_Suffix\n"
