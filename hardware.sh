@@ -5515,7 +5515,7 @@ if [[ -z "$response" ]];then
     echo -ne "\r$Font_B$Font_Red${swarn[25]}$Font_Suffix\n" 1>&2
     return 1
 fi
-img_url=$(echo "$response"|jq -r '.data.url // .url // .data.link // .link // empty' 2>/dev/null)
+img_url=$(echo "$response"|jq -r '.links.direct // .links.url // .data.url // .url // .data.link // .link // empty' 2>/dev/null)
 [[ -z "$img_url" ]]&&img_url=$(echo "$response"|jq -r '.. | strings | select(startswith("http"))' 2>/dev/null|head -1)
 if [[ -z "$img_url" ]];then
     echo -ne "\r$Font_B$Font_Red${swarn[26]}$Font_Suffix\n" 1>&2
