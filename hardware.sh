@@ -119,6 +119,7 @@ shelp_lines=(
 "            -n                             No OS or dependencies check                跳过系统检测及依赖安装"
 "            -o /path/to/file.ansi          Output ANSI report to file                 输出ANSI报告至文件"
 "               /path/to/file.json          Output JSON result to file                 输出JSON结果至文件"
+"               /path/to/file.png           Output PNG image report to file            输出PNG图片报告至文件"
 "               /path/to/file.anyother      Output plain text report to file           输出纯文本报告至文件"
 "            -p                             Privacy mode - no generate report link     隐私模式：不生成报告链接"
 "            -y                             Install dependencies without interupt      自动安装依赖"
@@ -608,7 +609,7 @@ fi
 if ! command -v curl-impersonate >/dev/null 2>&1&&[[ ${mode_fast:-0} -eq 0 && ${mode_privacy:-0} -eq 0 && ${mode_verbose:-0} -eq 1 ]];then
 is_curl_impersonate=0
 fi
-if [[ -n "${NODEIMAGE_API_KEY}" ]]&&! render_report_png --check 2>/dev/null;then
+if [[ -n "${NODEIMAGE_API_KEY}" || ( ${mode_output:-0} -eq 1 && ${ERRORcode:-0} -eq 0 && $outputfile == *.[pP][nN][gG] ) ]]&&! render_report_png --check 2>/dev/null;then
 is_image_tools=0
 fi
 if [[ $is_dep -eq 0 || $is_geekbench5 -eq 0 || $is_curl_impersonate -eq 0 || $is_image_tools -eq 0 ]];then
@@ -5483,28 +5484,38 @@ text = open(sys.argv[1], 'rb').read().decode('utf-8', 'replace')
 sys.exit(0 if render(text, sys.argv[2]) else 1)
 PYEOF
 }
+save_report_png(){
+local report_content="$1" target_png="$2" tmp_txt
+tmp_txt=$(mktemp) 2>/dev/null||{
+    echo -ne "\r${Font_B:-}${Font_Red:-}${swarn[21]:-}${Font_Suffix:-}\n" 1>&2
+    return 1
+}
+print_report "$report_content" >"$tmp_txt"
+if ! render_report_png "$tmp_txt" "$target_png";then
+    rm -f "$tmp_txt"
+    echo -ne "\r${Font_B:-}${Font_Red:-}${swarn[23]:-}${Font_Suffix:-}\n" 1>&2
+    return 1
+fi
+rm -f "$tmp_txt"
+if [[ ! -s $target_png ]];then
+    echo -ne "\r${Font_B:-}${Font_Red:-}${swarn[24]:-}${Font_Suffix:-}\n" 1>&2
+    return 1
+fi
+}
 upload_report_image(){
 local report_content="$1"
 if [[ -z "${NODEIMAGE_API_KEY}" || $NODEIMAGE_API_KEY == *[[:space:]]* ]];then
     echo -ne "\r$Font_B$Font_Red${swarn[20]}$Font_Suffix\n" 1>&2
     return 1
 fi
-local tmp_dir tmp_txt tmp_png img_url="" raw_out response http_code="" last_line esc_key api_err="" detail=""
+local tmp_dir tmp_png img_url="" raw_out response http_code="" last_line esc_key api_err="" detail=""
 tmp_dir=$(mktemp -d) 2>/dev/null||{
     echo -ne "\r$Font_B$Font_Red${swarn[21]}$Font_Suffix\n" 1>&2
     return 1
 }
-tmp_txt="$tmp_dir/report.txt"
 tmp_png="$tmp_dir/report.png"
-print_report "$report_content" >"$tmp_txt"
-if ! render_report_png "$tmp_txt" "$tmp_png";then
+if ! save_report_png "$report_content" "$tmp_png";then
     rm -rf "$tmp_dir"
-    echo -ne "\r$Font_B$Font_Red${swarn[23]}$Font_Suffix\n" 1>&2
-    return 1
-fi
-if [[ ! -s $tmp_png ]];then
-    rm -rf "$tmp_dir"
-    echo -ne "\r$Font_B$Font_Red${swarn[24]}$Font_Suffix\n" 1>&2
     return 1
 fi
 esc_key=${NODEIMAGE_API_KEY//\\/\\\\}
@@ -5601,6 +5612,8 @@ case "$outputfile" in
 *.[aA][nN][sS][iI])echo "$hw_report" >>"$outputfile" 2>/dev/null
 ;;
 *.[jJ][sS][oO][nN])echo "$hwjson" >>"$outputfile" 2>/dev/null
+;;
+*.[pP][nN][gG])save_report_png "$hw_report" "$outputfile"||rm -f "$outputfile"
 ;;
 *)echo -e "$hw_report"|sed 's/\x1b\[[0-9;]*[mGKHF]//g' >>"$outputfile" 2>/dev/null
 esac

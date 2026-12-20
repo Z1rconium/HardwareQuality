@@ -99,10 +99,11 @@ bash <(curl -Ls https://hw.z1rconium.org) -l cn|en
 bash <(curl -Ls https://hw.z1rconium.org) -j
 ````
 
-##### 输出报告ANSI/JSON/纯文本至文件：
+##### 输出报告ANSI/JSON/PNG/纯文本至文件：
 ````bash
 bash <(curl -Ls https://hw.z1rconium.org) -o /path/to/file.ansi
 bash <(curl -Ls https://hw.z1rconium.org) -o /path/to/file.json
+bash <(curl -Ls https://hw.z1rconium.org) -o /path/to/file.png
 bash <(curl -Ls https://hw.z1rconium.org) -o /path/to/file.txtoranyother
 ````
 

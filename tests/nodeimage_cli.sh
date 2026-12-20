@@ -56,3 +56,19 @@ done
 ERRORcode=0
 get_opts --nodeimage-api-key || :
 [[ $ERRORcode == 1 ]]
+
+[[ $shelp == *'/path/to/file.png'* ]]
+tmp_dir=$(mktemp -d)
+trap 'rm -rf "$err_file" "$tmp_dir"' EXIT
+ERRORcode=0; mode_output=0; outputfile=""
+get_opts -o "$tmp_dir/local.png" || :
+[[ $ERRORcode == 0 && $mode_output == 1 && $outputfile == "$tmp_dir/local.png" && -e $outputfile ]]
+save_report_png "$header" "$outputfile"
+python3 -c "from PIL import Image; im = Image.open('$tmp_dir/local.png'); assert im.size[0] > 100 and im.size[1] > 20"
+
+ERRORcode=0; mode_output=0; outputfile=""
+get_opts -o "$tmp_dir/local.png" || :
+[[ $ERRORcode == 10 ]]
+
+save_report_png "" "$tmp_dir/empty.png" 2>/dev/null || rm -f "$tmp_dir/empty.png"
+[[ ! -e "$tmp_dir/empty.png" ]]

@@ -99,10 +99,11 @@ bash <(curl -Ls https://hw.z1rconium.org) -l cn|en
 bash <(curl -Ls https://hw.z1rconium.org) -j
 ````
 
-##### Output report to file in ANSI/JSON/Text format:
+##### Output report to file in ANSI/JSON/PNG/Text format:
 ````bash
 bash <(curl -Ls https://hw.z1rconium.org) -o /path/to/file.ansi
 bash <(curl -Ls https://hw.z1rconium.org) -o /path/to/file.json
+bash <(curl -Ls https://hw.z1rconium.org) -o /path/to/file.png
 bash <(curl -Ls https://hw.z1rconium.org) -o /path/to/file.txtoranyother
 ````
 
