@@ -22,12 +22,31 @@ done
 curl(){
     local header
     read -r header
-    [[ $header == 'X-API-Key: long-test' && $* != *long-test* ]] || return 1
-    local image="${!#}"
-    [[ -s ${image#image=@} ]] || return 1
-    echo '{"data":{"url":"https://example.org/test.png"}}'
+    [[ $header == 'header = "X-API-Key: long-test"' && $* == *'-K -'* && $* != *long-test* ]] || return 1
+    local spec="${!#}"
+    spec="${spec#image=@}"
+    local png_path="${spec%%;*}"
+    [[ -s $png_path && $spec == *";type=image/png;filename=report.png" ]] || return 1
+    local default_out=$'{"links":{"direct":"https://example.org/direct.png"}}\n200'
+    printf '%s\n' "${MOCK_CURL_OUT:-$default_out}"
 }
+[[ $(upload_report_image "$header") == https://example.org/direct.png ]]
+MOCK_CURL_OUT=$'{"data":{"url":"https://example.org/test.png"}}\n200'
 [[ $(upload_report_image "$header") == https://example.org/test.png ]]
+
+err_file=$(mktemp)
+trap 'rm -f "$err_file"' EXIT
+MOCK_CURL_OUT=$'<!DOCTYPE html><title>Just a moment...</title><script>window._cf_chl_opt={};</script>\n403'
+out=$(upload_report_image "$header" 2>"$err_file") && exit 1 || :
+[[ -z $out ]]
+err=$(<"$err_file")
+[[ $err == *Cloudflare* && $err != *'invalid API key'* ]]
+
+MOCK_CURL_OUT=$'{"success":false,"message":"Invalid API key","docs":"https://nodeimage.com/docs"}\n401'
+out=$(upload_report_image "$header" 2>"$err_file") && exit 1 || :
+[[ -z $out ]]
+err=$(<"$err_file")
+[[ $err == *'[HTTP 401]: Invalid API key'* ]]
 
 for value in '' -F $'bad\nheader'; do
     ERRORcode=0

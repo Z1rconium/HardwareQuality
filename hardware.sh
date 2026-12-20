@@ -151,8 +151,9 @@ swarn[22]="ERROR: Failed to create temporary PNG file (mktemp --suffix not suppo
 swarn[23]="ERROR: Failed to render PNG image (check Python3/PIL and Chinese fonts)!"
 swarn[24]="ERROR: Rendered PNG file is empty!"
 swarn[25]="ERROR: NodeImage upload request failed (network error or timeout)!"
-swarn[26]="ERROR: NodeImage upload responded but no image URL found (invalid API key?)!"
+swarn[26]="ERROR: NodeImage upload failed (no image URL in response)"
 swarn[27]="WARNING: NodeImage upload skipped (privacy mode -p or JSON mode -j is active)!"
+swarn[28]="ERROR: NodeImage upload blocked by Cloudflare anti-bot challenge (HTTP 403 from server IP; API key was not reached)!"
 sinfo[virt]="Detecting Virtualization Information "
 sinfo[os]="Detecting OS Information "
 sinfo[mb]="Detecting Matherboard Information "
@@ -350,8 +351,9 @@ swarn[22]="错误：创建 PNG 临时文件失败（macOS/BSD 不支持 mktemp -
 swarn[23]="错误：PNG 图片渲染失败（请检查 Python3/PIL 和中文字体）!"
 swarn[24]="错误：渲染出的 PNG 文件为空！"
 swarn[25]="错误：NodeImage 上传请求失败（网络错误或超时）!"
-swarn[26]="错误：NodeImage 上传有响应但未找到图片 URL（API 密钥无效？)！"
+swarn[26]="错误：NodeImage 上传失败（响应中未包含图片 URL）"
 swarn[27]="警告：NodeImage 上传已跳过（隐私模式 -p 或 JSON 模式 -j 生效）!"
+swarn[28]="错误：NodeImage 上传被 Cloudflare 人机验证/防火墙拦截（当前服务器 IP 返回 HTTP 403 Challenge，请求未到达 API 密钥校验）！"
 sinfo[virt]="正在获取虚拟化信息"
 sinfo[os]="正在获取操作系统信息"
 sinfo[mb]="正在获取主板信息"
@@ -691,15 +693,15 @@ case $ID in
 ubuntu|debian|linuxmint)
 $usesudo apt-get install -y python3-pil fonts-unifont 2>/dev/null||$usesudo apt-get install -y python3-pil 2>/dev/null||true;;
 rhel|centos|almalinux|rocky|anolis|fedora)
-$usesudo dnf install -y python3-pillow 2>/dev/null||$usesudo yum install -y python3-pillow 2>/dev/null||true;;
+$usesudo dnf install -y python3-pillow google-noto-sans-cjk-ttc-fonts 2>/dev/null||$usesudo dnf install -y python3-pillow wqy-zenhei-fonts 2>/dev/null||$usesudo dnf install -y python3-pillow 2>/dev/null||$usesudo yum install -y python3-pillow wqy-zenhei-fonts 2>/dev/null||$usesudo yum install -y python3-pillow 2>/dev/null||true;;
 arch|manjaro)
-$usesudo pacman -S --noconfirm python-pillow 2>/dev/null||true;;
+$usesudo pacman -S --noconfirm python-pillow wqy-zenhei 2>/dev/null||$usesudo pacman -S --noconfirm python-pillow 2>/dev/null||true;;
 alpine)
-$usesudo apk add py3-pillow 2>/dev/null||true;;
+$usesudo apk add py3-pillow font-noto-cjk 2>/dev/null||$usesudo apk add py3-pillow 2>/dev/null||true;;
 suse|opensuse*)
-$usesudo zypper install -y python3-Pillow 2>/dev/null||true;;
+$usesudo zypper install -y python3-Pillow google-noto-sans-cjk-fonts 2>/dev/null||$usesudo zypper install -y python3-Pillow 2>/dev/null||true;;
 void)
-$usesudo xbps-install -Sy python3-pillow 2>/dev/null||true;;
+$usesudo xbps-install -Sy python3-pillow font-unifont-ttf 2>/dev/null||$usesudo xbps-install -Sy python3-pillow 2>/dev/null||true;;
 esac
 if ! python3 -c "import PIL" 2>/dev/null;then
 command -v pip3 >/dev/null 2>&1&&pip3 install --quiet pillow 2>/dev/null||true
@@ -5487,38 +5489,53 @@ if [[ -z "${NODEIMAGE_API_KEY}" || $NODEIMAGE_API_KEY == *[[:space:]]* ]];then
     echo -ne "\r$Font_B$Font_Red${swarn[20]}$Font_Suffix\n" 1>&2
     return 1
 fi
-local tmp_txt tmp_png img_url="" response
-tmp_txt=$(mktemp) 2>/dev/null||{
+local tmp_dir tmp_txt tmp_png img_url="" raw_out response http_code="" last_line esc_key api_err="" detail=""
+tmp_dir=$(mktemp -d) 2>/dev/null||{
     echo -ne "\r$Font_B$Font_Red${swarn[21]}$Font_Suffix\n" 1>&2
     return 1
 }
-tmp_png=$(mktemp --suffix=.png) 2>/dev/null||{
-    rm -f "$tmp_txt"
-    echo -ne "\r$Font_B$Font_Red${swarn[22]}$Font_Suffix\n" 1>&2
-    return 1
-}
+tmp_txt="$tmp_dir/report.txt"
+tmp_png="$tmp_dir/report.png"
 print_report "$report_content" >"$tmp_txt"
 if ! render_report_png "$tmp_txt" "$tmp_png";then
-    rm -f "$tmp_txt" "$tmp_png"
+    rm -rf "$tmp_dir"
     echo -ne "\r$Font_B$Font_Red${swarn[23]}$Font_Suffix\n" 1>&2
     return 1
 fi
 if [[ ! -s $tmp_png ]];then
-    rm -f "$tmp_txt" "$tmp_png"
+    rm -rf "$tmp_dir"
     echo -ne "\r$Font_B$Font_Red${swarn[24]}$Font_Suffix\n" 1>&2
     return 1
 fi
-response=$(curl -s --max-time 30 -X POST "https://api.nodeimage.com/api/upload" \
--H @- -F "image=@${tmp_png}" <<<"X-API-Key: ${NODEIMAGE_API_KEY}" 2>/dev/null)
-rm -f "$tmp_txt" "$tmp_png"
-if [[ -z "$response" ]];then
+esc_key=${NODEIMAGE_API_KEY//\\/\\\\}
+esc_key=${esc_key//\"/\\\"}
+raw_out=$(curl -s --max-time 30 -w "\n%{http_code}" -X POST "https://api.nodeimage.com/api/upload" \
+-K - -F "image=@${tmp_png};type=image/png;filename=report.png" <<<"header = \"X-API-Key: ${esc_key}\"" 2>/dev/null)
+rm -rf "$tmp_dir"
+last_line="${raw_out##*$'\n'}"
+if [[ $raw_out == *$'\n'* && $last_line =~ ^[0-9]{3}$ ]];then
+    response="${raw_out%$'\n'*}"
+    http_code="$last_line"
+else
+    response="$raw_out"
+fi
+if [[ -z "$response" && ( -z "$http_code" || "$http_code" == "000" ) ]];then
     echo -ne "\r$Font_B$Font_Red${swarn[25]}$Font_Suffix\n" 1>&2
     return 1
 fi
-img_url=$(echo "$response"|jq -r '.links.direct // .links.url // .data.url // .url // .data.link // .link // empty' 2>/dev/null)
-[[ -z "$img_url" ]]&&img_url=$(echo "$response"|jq -r '.. | strings | select(startswith("http"))' 2>/dev/null|head -1)
+if [[ "$response" == *"__cf_chl_"* || "$response" == *"cf-mitigated"* || "$response" == *"<title>Just a moment...</title>"* || "$response" == *"Attention Required! | Cloudflare"* ]];then
+    echo -ne "\r$Font_B$Font_Red${swarn[28]}$Font_Suffix\n" 1>&2
+    return 1
+fi
+if [[ -z "$http_code" || "$http_code" =~ ^2[0-9]{2}$ ]];then
+    img_url=$(jq -r 'if type == "object" and ((.success // true) != false) then (.links.direct // .links.url // .data.url // .url // .data.link // .link // empty) else empty end' <<<"$response" 2>/dev/null)
+    [[ -z "$img_url" ]]&&img_url=$(jq -r 'if type == "object" and ((.success // true) != false) and (.error == null) then (.. | strings | select(startswith("http"))) else empty end' <<<"$response" 2>/dev/null|head -1)
+fi
 if [[ -z "$img_url" ]];then
-    echo -ne "\r$Font_B$Font_Red${swarn[26]}$Font_Suffix\n" 1>&2
+    api_err=$(jq -r 'if type == "object" then (.message // (if (.error | type) == "object" then .error.message else .error end) // .msg // empty) else empty end' <<<"$response" 2>/dev/null|tr -d '\r\n\000-\037'|cut -c1-120)
+    [[ -n "$http_code" && "$http_code" != "000" ]]&&detail+=" [HTTP ${http_code}]"
+    [[ -n "$api_err" ]]&&detail+=": ${api_err}"
+    echo -ne "\r$Font_B$Font_Red${swarn[26]}${detail}!$Font_Suffix\n" 1>&2
     return 1
 fi
 echo "$img_url"
